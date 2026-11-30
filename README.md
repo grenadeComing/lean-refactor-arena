@@ -1,7 +1,6 @@
 # Lean Refactor Arena — open track
 
-An agent that makes Lean 4 proofs shorter and faster. It runs one open-weight model, served by vLLM on the 4x A100
-node. This branch holds only the final design; experiments live on other branches.
+Open-track entry (`grenadeComing`, **79.25 Combined**) in the [Lean Refactor Arena](https://huggingface.co/spaces/delta-lab-ai/lean-refactor-arena) at the [NeurIPS 2026 Workshop on AI for Verifiable Coding](https://vericodegen.github.io/). An agent that makes Lean 4 proofs shorter and faster using a single frozen open-weight model served by vLLM on 4x A100 GPUs.
 
 ## What the system is
 

@@ -1,6 +1,7 @@
 # File: Check tactic sequences against the actual local Lean REPL, without model calls.
 # Uses the local Lean 4.26 REPL checkout (skipped where it does not exist).
 
+import os
 import sys
 from pathlib import Path as _Path
 sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))
@@ -15,7 +16,7 @@ from agent.lean.repl import PersistentLeanRepl
 from agent.tools import LeanCompileTool, LeanTryTool
 
 
-PROJECT = Path("/Users/kezhang/Desktop/projects/ai4verficoding/environments/repl/4.26")
+PROJECT = Path(os.environ.get("LEAN_REPL_426", "environments/repl/4.26"))
 BINARY = PROJECT / ".lake/build/bin/repl"
 
 

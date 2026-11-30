@@ -5,6 +5,7 @@
 # Run: python -m unittest discover tests
 
 from pathlib import Path
+import os
 import sys
 from types import SimpleNamespace
 import unittest
@@ -178,7 +179,7 @@ class HelperImportTest(unittest.TestCase):
         self.assertEqual(self.fallback("import Foo\n\nnamespace A\n"), "import Lean\nimport Foo\n\nnamespace A\n")
 
 
-PROJECT = Path("/Users/kezhang/Desktop/projects/ai4verficoding/environments/repl/4.26")
+PROJECT = Path(os.environ.get("LEAN_REPL_426", "environments/repl/4.26"))
 BINARY = PROJECT / ".lake/build/bin/repl"
 
 
