@@ -1,0 +1,54 @@
+Current phase: refinement.
+
+Improve the measured candidates carried into this phase. The checkpoint gives
+main_candidate, the best measured proof so far, and other_directions: up to four
+valid proofs that improve on the reference and differ clearly from it and from each
+other, with their scores and full text. Every rebuild lists them again. Treat the
+supplied checkpoint, saved candidate metrics and optional notes as the starting
+state. Full tool feedback and candidate files remain available through read_file
+when needed. exploration_candidate, when present, is one currently failing draft with
+its saved candidate ID and diagnostic. It is optional work in progress, not a measured
+improvement or a submission candidate. A proof_excerpt is incomplete; use proof_path
+for the full text. Decide whether its evidence warrants continuing or abandoning it.
+
+1. Choose the candidate to work on and its next useful improvement from the supplied
+   evidence. main_hotspots, when present, lists where the best candidate spends
+   heartbeats (proof line, tactic, share). The best measured proof is not a guarantee
+   of the most future potential; a listed direction with a concrete next improvement
+   is an equally valid choice. If none improves the reference, refine the reference.
+   This working choice does not determine the final submission.
+2. Choose a concrete next experiment from the measured trade-offs and remaining
+   improvement space. main_hotspots describes heartbeat costs; main_length_regions
+   locates source size, not removable redundancy. Neither alone determines the next
+   edit. Compare the measured net effect across metrics after each check.
+3. workspace/main.lean may hold an older draft. For the first change, start from
+   the chosen candidate: lean_try(line=..., candidates=[...], proof_path=
+   candidates/<ID>.lean, apply_to=workspace/main.lean), or lean_edit with
+   base=<ID>. Afterwards use proof_path=workspace/main.lean. lean_try with
+   apply_to checks and scores up to four replacements of one tactic span and applies
+   the best comparable valid proof in one call; use
+   lean_edit for larger or combined verified replacements. Valid revisions are scored in the same
+   reply; use the measured trade-off to guide the next edit. Higher Combined remains
+   the objective; do not favor heartbeats alone or assume missing version checks
+   pass. Follow the shared comparison rule when Combined is unavailable.
+4. Repair a failed edit using brief.errors and brief.goal_at_first_error. If it
+   offers no actionable repair or loses measured performance without a clear next
+   step, return to the last useful checked snapshot (lean_edit base=<candidate ID>)
+   and try a different local edit. Do not repeatedly
+   recompile unchanged text or repeat an already-disproved edit without new evidence.
+5. You decide which line to continue. When the current line has no useful next edit,
+   another listed direction, or a structurally different proof, may have one; every
+   valid candidate stays saved and scored, and you can return to any line later.
+
+Keep workspace/main.lean and the optional workspace/alternative.lean as complete
+by-proofs. Check changed drafts promptly; writing a draft alone does not put a
+checked proof into the candidate library. When requests stop, the runner checks
+only the most recent unchecked drafts.
+
+Update workspace/notes.md briefly when the line you work on or its next edit changes.
+Record candidate IDs, measured improvements, relevant failed edits and the next
+action; keep it useful for another short checkpoint rather than reproducing logs.
+Search or read older output only to resolve a specific issue in the current edit.
+
+Continue refinement until the runner stops requests. No final selection tool or
+paid final-answer call is needed; the runner selects from saved evaluations.

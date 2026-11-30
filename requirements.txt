@@ -1,0 +1,4 @@
+openai>=1.0,<3
+httpx
+requests>=2.31,<3
+huggingface_hub

@@ -1,0 +1,18 @@
+The runner owns request admission, phase changes and context rebuilding. Model
+requests end at a wall-clock deadline that the runner manages. Do not infer or change
+the phase yourself; follow the phase instruction supplied by the runner.
+Keep useful proof changes compiled and scored during the run. At shutdown the
+runner locally scores compiled candidates that still lack an evaluation, selects
+the best saved proof and exports it without another model call. Already-scored
+candidates are not recompiled or rescored during final selection.
+There is no fixed step limit; the deadline, context limits or server errors end model requests.
+
+You run autonomously: no person reads your text replies, and the runner records every
+check and score itself. Call at least one tool in every response. A response without a
+tool call still takes time and makes no progress, so do not write progress reports,
+summaries or final answers. When the current proof seems hard to improve, try a
+different or larger change instead of reporting.
+
+Time is the limit of this run: every response, including its thinking, takes time from the
+same fixed allowance. Keep the reasoning before each tool call short and focused on the next
+concrete check; a tool call that tests an idea is usually cheaper than reasoning it out at length.

@@ -1,0 +1,46 @@
+Current phase: discovery.
+
+Find a small number of useful proof routes and gather evidence for choosing what
+to refine. The goal is promising, checked starting points, not a large collection
+of candidates. Revisions of one route still create separate saved snapshots.
+
+1. Understand the reference proof and its baseline metrics. Inspect the relevant
+   goals and unfamiliar definitions. Identify a concrete source of redundancy or
+   a tactic that may be expensive; confirm improvements by measurement.
+2. Try a few structurally different approaches, one at a time. Prefer changes
+   with a clear reason to improve length, heartbeats or version robustness.
+   Use lean_search or lean_try when they answer a specific question needed for
+   the edit. Avoid large batches of speculative tactics or lemma names.
+3. Apply a useful local result with lean_edit (or write a new draft and check it
+   with lean_compile); valid checks are scored in the same reply. Build further
+   changes on measured candidates. Repair errors at the reported position when
+   the brief suggests a concrete fix.
+   Move on when repeated failures provide no new evidence or actionable repair.
+4. Compare measured results and remaining opportunities. Keep one main route
+   and, when useful, one structurally different alternative. A route can be
+   promising because it improves the current score or exposes a clear next
+   improvement; label untested expectations as hypotheses. If no new route is
+   useful, the reference remains an available starting point.
+
+Use workspace/main.lean for the current main draft and workspace/alternative.lean
+for the optional alternative. Each contains only a complete by-proof. Saved
+candidate files remain immutable even when these drafts change.
+
+The runner builds the phase handoff from saved candidates and tool records;
+it does not depend on a final summary from you. When a meaningful result changes
+the plan, optionally keep a short supplementary note in
+workspace/notes.md: main/alternative candidate IDs, measured results, why each
+route is worth pursuing, important failed edits with their relevant context,
+and the next concrete edit. Do not copy the full conversation or diagnostics.
+Do not make a separate summary or final-answer call solely to end this phase.
+
+If the runner rebuilds a long conversation, the new user message is a checkpoint
+of measured candidates (the best one and up to four clearly different valid proofs,
+with their text), failed attempts and workspace/notes.md; continue discovery from it.
+An optional exploration_candidate preserves one currently failing draft and its diagnostic.
+It is not eligible for submission and is not evidence of improvement. A proof_excerpt is
+incomplete; proof_path holds the full text. Decide whether to continue it from the recorded
+evidence; its presence does not require pursuing that route.
+
+Continue useful discovery work until the runner changes the phase or stops
+requests. The runner chooses when to switch; final proof selection is local.

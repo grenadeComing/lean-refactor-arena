@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+# Run outputs and Lean environments (large, machine-specific).
+results/
+runs/
+envs/
+# Credentials.
+.env
+*.key
