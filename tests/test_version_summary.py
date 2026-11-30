@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from agent.candidates import Candidates
-from agent.passes import verify_top_versions
+from agent.passes import verify_top_versions, version_batch_size
 
 
 def score(passed, combined=None):
@@ -89,6 +89,14 @@ class VersionSummaryTest(unittest.TestCase):
         checked, logged, _ = verify(store, {f"candidate{i}": score(None) for i in range(7)}, max_checked=3)
         self.assertEqual(checked, [f"candidate{i}" for i in range(4)])
         self.assertEqual(logged["args"]["stop_reason"], "candidate_limit")
+
+    def test_no_fixed_candidate_limit_by_default(self):
+        bounds = [100 / 3] + [80 - i / 10 for i in range(24)] + [70]
+        results = {f"candidate{i}": score(50, bounds[i] - 50 / 3) for i in range(1, 25)}
+        results["candidate25"] = score(100, 70)
+        checked, logged, _ = verify(store_with_bounds(*bounds), results)
+        self.assertEqual(checked, [f"candidate{i}" for i in range(1, 26)])
+        self.assertEqual(logged["args"]["stop_reason"], "score_bound")
 
     def test_unmeasured_reference_is_not_reported_as_a_failed_proof(self):
         checked, logged, output = verify(store_with_bounds(None), {"candidate0": score(None)})
@@ -186,6 +194,94 @@ class IncompleteSelectionTest(unittest.TestCase):
             self.assertEqual(selected["candidate_id"], "candidate2")
             self.assertEqual(selected["selection_basis"], "combined_pct")
             self.assertTrue(selected["evaluation_complete"])
+
+
+class ParallelBatchTest(unittest.TestCase):
+    # this is for: running the selection with a scorer that records which candidates were compiled together.
+    def run_batches(self, store, results, batch_size=3, clock=None, **limits):
+        checked, batches = [], []
+        def verify_versions(ids):
+            checked.extend(ids)
+            return {cid: results[cid] for cid in ids}
+        def prefetch_versions(ids):
+            batches.append(list(ids))
+            if clock is not None:
+                clock[0] = 11   # the batch's compiles end after the deadline (10)
+        scorer = SimpleNamespace(verify_versions=verify_versions, prefetch_versions=prefetch_versions)
+        logged = []
+        with mock.patch("agent.passes.version_batch_size", return_value=batch_size), redirect_stdout(StringIO()):
+            if clock is None:
+                verify_top_versions(store, scorer, lambda event, **data: logged.append(data), **limits)
+            else:
+                with mock.patch("agent.passes.time.monotonic", side_effect=lambda: clock[0]):
+                    verify_top_versions(store, scorer, lambda event, **data: logged.append(data), **limits)
+        return checked, batches, logged[0]
+
+    def test_no_batches_when_the_top_candidate_passes_every_version(self):
+        store = store_with_bounds(100 / 3, 90, 85)
+        checked, batches, logged = self.run_batches(store, {"candidate1": score(100, 90)})
+        self.assertEqual(checked, ["candidate1"])
+        self.assertEqual(batches, [])
+        self.assertEqual(logged["args"]["batch_sizes"], [])
+
+    def test_batches_after_the_top_fails_and_the_same_candidates_are_recorded(self):
+        store = store_with_bounds(100 / 3, 90, 85, 80, 75, 70)
+        results = {"candidate1": score(50, 70), "candidate2": score(50, 66),
+                   "candidate3": score(100, 80), "candidate4": score(100, 75)}
+        sequential, _, _ = verify(store, results)
+        checked, batches, logged = self.run_batches(store, results)
+        self.assertEqual(checked, sequential)
+        self.assertEqual(checked, ["candidate1", "candidate2", "candidate3"])
+        self.assertEqual(batches, [["candidate2", "candidate3", "candidate4"]])
+        self.assertEqual(logged["args"]["stop_reason"], "score_bound")
+
+    def test_a_batch_only_holds_candidates_that_can_still_win(self):
+        store = store_with_bounds(100 / 3, 90, 85, 60, 55)
+        results = {"candidate1": score(50, 70), "candidate2": score(50, 66)}
+        checked, batches, _ = self.run_batches(store, results, batch_size=6)
+        self.assertEqual(batches, [["candidate2"]])
+        self.assertEqual(checked, ["candidate1", "candidate2"])
+
+    def test_a_batch_compiled_past_the_deadline_is_still_recorded(self):
+        store = store_with_bounds(100 / 3, 90, 85, 80, 75)
+        results = {"candidate1": score(50, 70), "candidate2": score(50, 65),
+                   "candidate3": score(50, 62), "candidate4": score(100, 75)}
+        checked, batches, logged = self.run_batches(store, results, clock=[0], deadline=10)
+        self.assertEqual(batches, [["candidate2", "candidate3", "candidate4"]])
+        # All three compiled candidates are recorded (candidate4 passes every version and wins); only then does the
+        # deadline stop the loop at the next, uncompiled candidate.
+        self.assertEqual(checked, ["candidate1", "candidate2", "candidate3", "candidate4"])
+        self.assertEqual(logged["args"]["stop_reason"], "deadline")
+
+    def test_no_new_batch_after_the_deadline(self):
+        store = store_with_bounds(100 / 3, 90, 85, 80, 75)
+        results = {"candidate1": score(50, 70), "candidate2": score(50, 65)}
+        checked, batches, logged = self.run_batches(store, results, batch_size=1, clock=[0], deadline=10)
+        self.assertEqual(batches, [["candidate2"]])
+        self.assertEqual(checked, ["candidate1", "candidate2"])
+        self.assertEqual(logged["args"]["stop_reason"], "deadline")
+
+
+class BatchSizeTest(unittest.TestCase):
+    # this is for: the batch size with the given free memory (GB), cores and load.
+    def size(self, free_gb, cores=64, load=10):
+        meminfo = f"MemTotal: 1056328368 kB\nMemAvailable: {int(free_gb * 2**20)} kB\n"
+        with mock.patch("agent.passes.open", mock.mock_open(read_data=meminfo), create=True), \
+                mock.patch("agent.passes.os.cpu_count", return_value=cores), \
+                mock.patch("agent.passes.os.getloadavg", return_value=(load, load, load)):
+            return version_batch_size()
+
+    def test_limits(self):
+        self.assertEqual(self.size(755), 6)              # szhpc tonight: plenty of memory and idle cores
+        self.assertEqual(self.size(200), 5)              # (200 - 64) // 24
+        self.assertEqual(self.size(100), 1)              # little memory: one at a time
+        self.assertEqual(self.size(30), 1)
+        self.assertEqual(self.size(755, load=60), 1)     # busy cores: one at a time
+        self.assertEqual(self.size(755, load=34), 5)     # (64 - 34) // 6
+
+    def test_no_meminfo_means_one_at_a_time(self):
+        with mock.patch("agent.passes.open", side_effect=OSError, create=True):
+            self.assertEqual(version_batch_size(), 1)
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ from .context import checkpoint, input_token_bound, read_events, rebuilt_message
 from .lean.repl import PersistentLeanRepl
 from .lean.scoring import CandidateScorer
 from .lean.trace_profile import TraceProfiler
-from .model import make_client, request
+from .model import make_client, request, wait_for_server
 from .optimize import ProofOptimizer
 from .passes import (best_summary, check_unchecked_drafts, checked_in_reply, heartbeat_pass, length_pass,
                      main_hotspots, score_checked, score_pending_candidates, similar_names, verify_top_versions)
@@ -239,7 +239,9 @@ def run_problem(case, job, compiler, client, log, out, lean_search=True, scorer=
         return {"role": "tool", "tool_call_id": call["id"],
                 "content": json.dumps(model_view(view_name, result), ensure_ascii=False)}
 
-    # 2-4. The model loop.
+    # 2-4. The model loop, once the model server answers (it may still be loading when the problem starts).
+    if client is not None:
+        wait_for_server(client, log, stop_time(job))
     step, first_request = 0, None   # first_request: when the first model request went out (for the run's timeline)
     while client is not None:
         step += 1

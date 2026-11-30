@@ -12,8 +12,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import run  # noqa: E402
+from agent.problem import final_declaration  # noqa: E402
 
-ROWS = [{"name": "A.a", "source": "s", "src": "theorem a : True := by trivial"},
+ROWS =[{"name": "A.a", "source": "s", "src": "theorem a : True := by trivial"},
         {"name": "B.b", "source": "s", "src": "theorem b : True := by\n  trivial"}]
 
 
@@ -33,7 +34,7 @@ class OutputsTest(unittest.TestCase):
             proofs = [json.loads(line) for line in (out / "proofs.jsonl").read_text().splitlines()]
             self.assertEqual([p["name"] for p in proofs], ["A.a", "B.b"])
             self.assertEqual([p["proof"] for p in proofs],
-                             ["theorem a : True :=\n  trivial\n", "theorem b : True := by\n  trivial\n"])
+                             ["theorem a : True :=\n  trivial", "theorem b : True := by\n  trivial"])
             self.assertEqual((summary["problems"], summary["finished"], summary["valid"]), (2, 1, 1))
             self.assertEqual(summary["timeline"]["hours"],
                              {"model_server": 1.0, "environments": 0.5, "reference_checks": 0.1, "inference": 1.0,
@@ -58,6 +59,17 @@ class OutputsTest(unittest.TestCase):
             self.assertEqual(len((out / "proofs.jsonl").read_text().splitlines()), 2)
             statuses = [json.loads(line)["status"] for line in (out / "results.jsonl").read_text().splitlines()]
             self.assertEqual(statuses, ["reply_cap", "runner_failed"])
+
+
+class LayoutTest(unittest.TestCase):
+    # this is for: the submitted text keeps `:=` and the proof's first line together and indents the rest; a selected
+    # reference proof is submitted exactly as the benchmark gives it.
+    def test_reference_layout(self):
+        case = {"statement": "theorem a : True", "reference_proof": "by\n  trivial",
+                "src": "theorem a : True := by\n  trivial"}
+        self.assertEqual(final_declaration(case, "by\n  simp\n  rfl\n"), "theorem a : True := by\n    simp\n    rfl")
+        self.assertEqual(final_declaration(case, "⟨_, rfl⟩"), "theorem a : True := ⟨_, rfl⟩")
+        self.assertEqual(final_declaration(case, "by\n  trivial\n"), "theorem a : True := by\n  trivial")
 
 
 if __name__ == "__main__":

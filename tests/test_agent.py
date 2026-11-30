@@ -44,6 +44,7 @@ class ScriptedModel:
         self.replies, self.requests = iter(replies), []
         self.inputs = inputs if isinstance(inputs, list) else [inputs] * len(replies)
         self.chat = SimpleNamespace(completions=self)
+        self.models = SimpleNamespace(list=lambda: [])
 
     # this is for: one streamed reply, shaped like what the OpenAI client returns.
     def create(self, **body):
@@ -115,7 +116,7 @@ class LoopTest(unittest.TestCase):
         with temp:
             self.assertEqual(result["status"], "reply_cap")
             self.assertEqual(result["selected_candidate_id"], "candidate2")
-            self.assertEqual(proof, "theorem example : True :=\n  by exact best")
+            self.assertEqual(proof, "theorem example : True := by exact best")
             self.assertEqual(len(fake.requests), 2)
             self.assertTrue(all(r["tool_choice"] == "auto" and r["stream"] for r in fake.requests))
             self.assertLessEqual(result["times"]["first_request"], result["times"]["requests_stopped"])
@@ -265,6 +266,23 @@ class LoopTest(unittest.TestCase):
             tool = [e for e in events if e["event"] == "tool"][0]["result"]
             self.assertIn("not an available tool", tool["error"])
             self.assertEqual(result["status"], "reply_cap")
+
+
+class ServerWaitTest(unittest.TestCase):
+    # this is for: a problem waits while the model server is still loading, and gives up at its stop time.
+    def test_wait_for_server(self):
+        answers = iter([ConnectionError("refused"), ConnectionError("refused"), []])
+        def models_list():
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        client, events = SimpleNamespace(models=SimpleNamespace(list=models_list)), []
+        log = lambda event, **data: events.append((event, data))
+        self.assertTrue(model.wait_for_server(client, log, interval=0))
+        down = SimpleNamespace(models=SimpleNamespace(list=lambda: (_ for _ in ()).throw(ConnectionError("refused"))))
+        self.assertFalse(model.wait_for_server(down, log, stop=time.time() - 1, interval=0))
+        self.assertEqual(events[-1][1]["ready"], False)
 
 
 class RetryTest(unittest.TestCase):

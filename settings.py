@@ -13,8 +13,10 @@ MAX_TOOL_CALLS_PER_REPLY = 8      # a reply with more tool calls is treated as b
 
 # --- Time ----------------------------------------------------------------------------------------------------------
 FINAL_HOURS = 48                  # the organizers' limit for the whole benchmark, setup included
-FINALIZE_MARGIN_MINUTES = 30      # model requests stop this long before the deadline; the end-of-run passes,
-                                  # version checks and selection need the time
+FINALIZE_MARGIN_MINUTES = 50      # model requests stop this long before the deadline; the end-of-run passes,
+                                  # version checks and selection need the time (2026-11-03 szhpc replay of 60
+                                  # problems: in-flight replies ~5 min, passes <= 9 min, parallel version checks
+                                  # <= 17 min, so ~31 min at most)
 FINAL_SAVE_MARGIN_SECONDS = 30    # stop finalization work early enough to save the selected proof and result
 REFINEMENT_START = 0.6            # discovery for the first 60% of a problem's request time (or of its reply cap),
                                   # refinement after that
@@ -46,4 +48,11 @@ LENGTH_PASS_AT_REBUILD_SECONDS = 120      # shortening pass on the best proof be
 CHECKPOINT_HOTSPOTS_SECONDS = 60          # profile of the main proof shown in the rebuilt context (skipped if expected longer)
 FINAL_HEARTBEAT_PASS_SECONDS = 240        # at the end of a problem
 FINAL_LENGTH_PASS_SECONDS = 300           # at the end of a problem
+# Selection: once a problem's top candidate fails a Lean version, the next candidates are compiled in the other
+# versions this many at a time (2026-11-03: 4 at once checked ~4x as many candidates in the same time). Fewer when
+# memory or cores are short: keep 64 GB free and count 24 GB per extra compile (~4 GB each, for up to 6 such
+# problems at once), and one extra compile per 6 idle cores; at least 1, i.e. one at a time.
+VERSION_CHECK_PARALLEL = 6
+VERSION_CHECK_RESERVE_GB = 64
+VERSION_CHECK_GB_PER_COMPILE = 24
 LENGTH_PASS_MIN_NET_WHEN_HB_WORSE = 1.0   # a shorter proof that is slower must gain at least 1 point overall

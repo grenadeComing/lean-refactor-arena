@@ -24,6 +24,25 @@ def make_client(model):
     return OpenAI(base_url=model["base_url"], api_key=key, timeout=settings.REQUEST_TIMEOUT_SECONDS, max_retries=0)
 
 
+# this is for: waiting until the model server answers before a problem's first request. run.py starts while
+# preparation/serve.sh may still be downloading or loading the model (the Lean setup runs on the CPUs meanwhile).
+# Gives up at `stop` (Unix time) if one is set; returns whether the server answered.
+def wait_for_server(client, log, stop=None, interval=10):
+    started = time.time()
+    while True:
+        try:
+            client.models.list()
+            break
+        except Exception as error:   # not up yet: connection refused, or an error while the model loads
+            if stop is not None and time.time() >= stop:
+                log("model_server_wait", seconds=round(time.time() - started), ready=False, error=str(error)[:200])
+                return False
+            time.sleep(interval)
+    if time.time() - started >= interval:
+        log("model_server_wait", seconds=round(time.time() - started), ready=True)
+    return True
+
+
 # this is for: turning a streamed reply (many small chunks) into the same shape as a normal reply: one message with
 # its text, its tool calls and the usage numbers. Thinking text is kept as message["reasoning"].
 def collect_stream(stream):

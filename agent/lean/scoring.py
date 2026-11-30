@@ -3,6 +3,7 @@
 # Lean versions (zero-shot). Length and heartbeats are reductions versus the reference proof; Combined = (length
 # + heartbeats + zero-shot) / 3.
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
@@ -117,24 +118,48 @@ class CandidateScorer:
             if not self.check_all_versions:
                 results.append({"version": version, "revision": revision, "status": "deferred", "passed": None})
                 continue
-            root = version_root(case, version, revision, self.base, self.config)
-            # Include the actual checkout identity so a changed environment cannot reuse a result.
-            try:
-                identity = (git_revision(root), (root / "lean-toolchain").read_text()) if root.is_dir() else None
-            except (OSError, subprocess.SubprocessError):
-                identity = None
-            key = (proof, version, revision, str(root), identity)
-            if key not in self.version_cache:
-                checked = check_version(case, proof, version, revision, root,
-                                        self.candidates.directory / "tool_outputs" / candidate_id,
-                                        timeout=self.config.get("version_check_timeout", self.compiler.repl.startup_timeout),
-                                        deadline=self.compiler.repl.deadline)
-                if checked["passed"] is not None:
-                    self.version_cache[key] = checked
-            else:
-                checked = self.version_cache[key]
-            results.append(checked)
+            results.append(self.check_other_version(proof, candidate_id, version, revision))
         return results
+
+    # this is for: one proof in one other listed Lean version, compiled once and cached per proof and checkout.
+    def check_other_version(self, proof, candidate_id, version, revision):
+        case = self.compiler.case
+        root = version_root(case, version, revision, self.base, self.config)
+        # Include the actual checkout identity so a changed environment cannot reuse a result.
+        try:
+            identity = (git_revision(root), (root / "lean-toolchain").read_text()) if root.is_dir() else None
+        except (OSError, subprocess.SubprocessError):
+            identity = None
+        key = (proof, version, revision, str(root), identity)
+        if key in self.version_cache:
+            return self.version_cache[key]
+        checked = check_version(case, proof, version, revision, root,
+                                self.candidates.directory / "tool_outputs" / candidate_id,
+                                timeout=self.config.get("version_check_timeout", self.compiler.repl.startup_timeout),
+                                deadline=self.compiler.repl.deadline)
+        if checked["passed"] is not None:
+            self.version_cache[key] = checked
+        return checked
+
+    # this is for: compiling several candidates in the other listed Lean versions at the same time (selection only).
+    # Only these Lean processes run in parallel; verify_versions then scores each candidate from the cache, one by
+    # one. A compile that fails here is simply compiled again by verify_versions.
+    def prefetch_versions(self, candidate_ids):
+        listed = {v: rev for entry in self.compiler.case.get("version_info", []) for v, rev in entry.items()}
+        environment = self.environment()
+        jobs = [(self.candidates.proof(cid), cid, version, revision) for cid in candidate_ids
+                for version, revision in listed.items()
+                if (version, revision) != (environment["version"], environment["revision"])]
+
+        # this is for: one compile of the batch; an error leaves it uncached.
+        def compile_one(job):
+            try:
+                self.check_other_version(*job)
+            except Exception:
+                pass
+
+        with ThreadPoolExecutor(max_workers=max(1, len(candidate_ids))) as pool:
+            list(pool.map(compile_one, jobs))
 
     # this is for: checking the given candidates in all listed Lean versions now (used at selection).
     def verify_versions(self, candidate_ids):

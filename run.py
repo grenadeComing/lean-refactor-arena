@@ -151,12 +151,12 @@ def timeline(times, results):
 
 # this is for: step 7: the submission (one proof per problem) and the summary, written even when problems failed or
 # the run was interrupted. A problem submits its runner's proof.lean (the selected proof) and otherwise its reference
-# proof, never nothing.
+# proof, never nothing; without a trailing newline, as the reference layout.
 def write_outputs(out, rows, results, times):
     with (out / "proofs.jsonl").open("w") as proofs:
         for index, row in enumerate(rows, 1):
             proof = out / f"{index:02d}_{row['source']}" / "run/proof.lean"
-            text = proof.read_text() if proof.exists() else row["src"].strip() + "\n"
+            text = (proof.read_text() if proof.exists() else row["src"]).strip()
             proofs.write(json.dumps({"name": row["name"], "proof": text}, ensure_ascii=False) + "\n")
     finished = [results[index] for index in sorted(results)]
     (out / "results.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in finished))

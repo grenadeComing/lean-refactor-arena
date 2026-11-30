@@ -84,18 +84,21 @@ the Lean REPL process of one problem. It loads the problem's context (the file's
 | `PersistentLeanRepl.__enter__` | 2 | using the REPL in a `with` block, so it is always stopped. |
 | `PersistentLeanRepl.__exit__` | 2 | stopping the REPL at the end of the `with` block. |
 
-## agent/lean/scoring.py (208 lines)
+## agent/lean/scoring.py (233 lines)
 
 the score of a proof, measured like the Arena does: length (Lean syntax tokens without comments), heartbeats (measured with the helper in metrics.lean), and whether the unchanged proof compiles in the problem's other Lean versions (zero-shot). Length and heartbeats are reductions versus the reference proof; Combined = (length + heartbeats + zero-shot) / 3.
 
 | function | lines | this is for |
 |---|---:|---|
 | `without_comments` | 27 | removing Lean comments (nested /- -/ and --) before counting tokens, keeping strings intact. |
-| `CandidateScorer` | 159 | scoring the candidates of one problem and caching the results. |
+| `CandidateScorer` | 183 | scoring the candidates of one problem and caching the results. |
 | `CandidateScorer.__init__` | 9 | setting up the scorer: the measurement helper and the environments config (for other versions). |
 | `CandidateScorer.environment` | 8 | identifying the environment a measurement runs in (project path, Lean version, commit), so a cached score is never reused across environments. |
 | `CandidateScorer.measure` | 28 | compiling a proof and measuring its tokens and heartbeats in the REPL (cached per proof). |
-| `CandidateScorer.versions` | 33 | the proof's result in each Lean version the problem lists: the current version passes when the proof is valid; the others are compiled only inside verify_versions, else marked deferred. |
+| `CandidateScorer.versions` | 17 | the proof's result in each Lean version the problem lists: the current version passes when the proof is valid; the others are compiled only inside verify_versions, else marked deferred. |
+| `CandidateScorer.check_other_version` | 18 | one proof in one other listed Lean version, compiled once and cached per proof and checkout. |
+| `CandidateScorer.prefetch_versions` | 16 | compiling several candidates in the other listed Lean versions at the same time (selection only). Only these Lean processes run in parallel; verify_versions then scores each candidate from the cache, one by one. A compile that fails here is simply compiled again by verify_versions. |
+| `CandidateScorer.prefetch_versions.compile_one` | 5 | one compile of the batch; an error leaves it uncached. |
 | `CandidateScorer.verify_versions` | 7 | checking the given candidates in all listed Lean versions now (used at selection). |
 | `CandidateScorer.run` | 59 | the full score of one candidate: measurement, version results, reductions versus the reference and Combined; saved with the candidate and returned for the model. |
 | `CandidateScorer.run.reduction` | 3 | the percent reduction of one metric versus the reference. |
@@ -151,13 +154,14 @@ Model-free length passes on a checked proof (local Lean only, no model requests)
 | `LengthPasses.shrink_simp` | 37 | trying each simp without `only [...]`, then without each lemma in turn. |
 | `LengthPasses.run` | 20 | the whole pass on one proof until the time limit; returns the shortened proof and the before/after numbers. |
 
-## agent/model.py (96 lines)
+## agent/model.py (115 lines)
 
 talking to the model server: one chat request (streamed), assembled into a plain dict, with retries for errors that happen before any reply was produced (overload, server errors, dropped connections).
 
 | function | lines | this is for |
 |---|---:|---|
 | `make_client` | 6 | creating the client for the model server described by `model` (settings.MODEL; vLLM needs no key). |
+| `wait_for_server` | 14 | waiting until the model server answers before a problem's first request. run.py starts while preparation/serve.sh may still be downloading or loading the model (the Lean setup runs on the CPUs meanwhile). Gives up at `stop` (Unix time) if one is set; returns whether the server answered. |
 | `collect_stream` | 30 | turning a streamed reply (many small chunks) into the same shape as a normal reply: one message with its text, its tool calls and the usage numbers. Thinking text is kept as message["reasoning"]. |
 | `retryable` | 14 | deciding whether an error is worth retrying. Only errors before any reply was produced: rate limits (429), server errors (5xx), errors inside the stream, dropped connections, and false content-safety rejections of proof text. Returns a short label, or None for errors that must not be retried (e.g. quota or a bad request). |
 | `request` | 15 | sending one request to the model and returning the reply as a dict, retrying retryable errors with growing waits (logged and printed). Any other error, or the last failed retry, is raised to the runner. |
@@ -178,7 +182,7 @@ Model-free mechanical simplification of a checked proof (local Lean only, no API
 | `ProofOptimizer.apply` | 8 | applying one edit to the proof text. |
 | `ProofOptimizer.run` | 46 | the whole pass on one proof until the time limit: profile, try the edits one by one, keep those that compile and score better; returns the improved proof. |
 
-## agent/passes.py (310 lines)
+## agent/passes.py (338 lines)
 
 work the runner does itself on the proofs, in Lean only (no model calls): profile where the best proof spends its heartbeats, the heartbeat pass (cheaper equivalent tactics) and the length pass (shorter equivalent text) on the best proof, checking drafts the model wrote but never checked, scoring candidates, suggesting names for an unknown identifier, and checking the top candidates in every Lean version before selection.
 
@@ -193,11 +197,12 @@ work the runner does itself on the proofs, in Lean only (no model calls): profil
 | `score_checked` | 8 | scoring a valid proof right after its check; the score goes back with the check result. |
 | `similar_names` | 11 | for a failed check with an unknown identifier: up to 3 similar names that exist in the problem's context. |
 | `checked_in_reply` | 10 | whether a later call in the same reply already checks this draft (then the runner does not check it twice). |
-| `verify_top_versions` | 53 | checking candidates by their best possible Combined score; stop once none can beat a fully measured proof. Missing measurements never justify pruning a candidate. |
+| `version_batch_size` | 10 | how many candidates the selection compiles at once after the top one failed a version: at most settings.VERSION_CHECK_PARALLEL, fewer when free memory or idle cores are short, at least 1 (one at a time). |
+| `verify_top_versions` | 63 | checking candidates by their best possible Combined score; stop once none can beat a fully measured proof, or at the deadline. No fixed number of candidates: when the top ones all fail an older version (often variants of one proof), a proof that passes every version can be far down the ranking. Missing measurements never justify pruning a candidate. After the top candidate fails a version, the next ones are compiled in batches (version_batch_size); the order, the stop rule and the selection stay the same. |
 | `verify_top_versions.upper_bound` | 9 | an exact score when known, otherwise an optimistic all-versions-pass bound. |
 | `best_summary` | 7 | one sentence about the best candidate, for the runner's continue message. |
 
-## agent/problem.py (74 lines)
+## agent/problem.py (79 lines)
 
 one problem as the agent needs it: the statement, the reference proof, and the Lean text before the theorem (its context), read from the project file in the problem's environment.
 
@@ -205,7 +210,7 @@ one problem as the agent needs it: the statement, the reference proof, and the L
 |---|---:|---|
 | `split_declaration_prefix` | 24 | splitting the text before the theorem into the context and the lines attached to the theorem (doc comment, attributes, `open ... in`), which must stay with the declaration. |
 | `load_case` | 33 | building the problem record: the reference proof from src, the context from the project file (located by its line numbers, or by an exact unique match when the lines moved). |
-| `final_declaration` | 2 | the text submitted for a problem: its statement followed by the selected proof (indented under `:=`). |
+| `final_declaration` | 5 | the text submitted for a problem, in the reference layout: the statement, ` := ` and the proof's first line on the same line, later lines indented under it, no trailing newline (a line break right after `:=` costs one token in the official count). The reference proof itself is submitted as the benchmark's own declaration. |
 
 ## agent/prompts/__init__.py (17 lines)
 
@@ -226,7 +231,7 @@ the logs of one problem: log.jsonl (every event as JSON, for analysis) and conve
 | `RunLog.__call__` | 4 | logging one event (to both files). |
 | `RunLog.write_readable` | 49 | the readable form of an event in conversation.log. |
 
-## agent/runner.py (375 lines)
+## agent/runner.py (377 lines)
 
 the agent for one problem. run.py starts one of these per problem as a separate process: python -m agent.runner JOB.json JOB.json (written by run.py) holds the problem, its Lean environment, the model server and the limit (a deadline for the final, or a reply cap for tests). The loop: 1. check and score the reference proof (the problem is skipped if its environment does not load); 2. discovery: the model calls tools (search, compile, edit, inspect, try, files); every valid proof becomes a scored candidate; the runner adds its own Lean-only help (draft checks, name hints, hotspots of a new best); 3. when the conversation reaches 80k tokens, the model first updates its notes, then the conversation is rebuilt from a checkpoint (after a heartbeat pass and a length pass on the best proof); 4. after 60% of the time (or of the reply cap) the same rebuild switches to refinement; 5. at the end: heartbeat and length passes on the best proof, version checks of the top candidates, selection. Output in the job's directory: result.json, proof.lean (the selected declaration), log.jsonl, conversation.log, candidates/, tool_outputs/, handoff/ (checkpoints) and workspace/ (the model's drafts and notes).
 
@@ -235,7 +240,7 @@ the agent for one problem. run.py starts one of these per problem as a separate 
 | `stop_time` | 4 | the moment model requests must stop: the deadline minus the margin for the end-of-run passes. None in reply-cap mode (tests). |
 | `time_to_refine` | 7 | deciding when this problem switches from discovery to refinement: after 60% of its request time (moved by up to +-1% per problem, from a hash of its name, so problems do not all rebuild at once), or in reply-cap mode after 60% of the replies. |
 | `limit_reached` | 7 | the reason requests stop before request `step`, or None to continue: past the deadline, or (tests) past the reply cap. |
-| `run_problem` | 254 | running one problem from the reference check to the selected proof (steps 1-5 in the file header). Returns (result dict, final declaration text or None). With client None (check-only mode) it stops after checking and scoring the reference and checking its other Lean versions. |
+| `run_problem` | 256 | running one problem from the reference check to the selected proof (steps 1-5 in the file header). Returns (result dict, final declaration text or None). With client None (check-only mode) it stops after checking and scoring the reference and checking its other Lean versions. |
 | `run_problem.control` | 3 | one user message from the runner (Anthropic-style APIs accept no system message mid-conversation). |
 | `run_problem.rebuild` | 30 | steps 3-4: replacing the conversation with a checkpoint, in the same phase (context too long) or switching to refinement. Before that: check stray drafts, score, heartbeat and length pass on the best proof, profile the best proof. Returns the new conversation's estimated size. |
 | `run_problem.run_tool` | 63 | running one tool call of the model and returning what the model gets back (step 2): the tool's result, plus a check of a written draft, the new candidate's score, the hotspots of a new best proof, or names similar to an unknown identifier. |
@@ -471,10 +476,10 @@ the single entry point. Runs the whole pipeline on a problem list: 1. read the p
 | `stop` | 5 | stopping one agent process and everything in its process group. |
 | `summarize` | 8 | the summary of a finished run: how many problems are valid and the mean scores. |
 | `timeline` | 16 | the run's timeline in summary.json, for the report (the 48 h include all setup): the clock start (taken before the model server setup), the start of run.py, environments ready, the first model request, the last problem's request stop and the written outputs, with the hours of each stretch. |
-| `write_outputs` | 11 | step 7: the submission (one proof per problem) and the summary, written even when problems failed or the run was interrupted. A problem submits its runner's proof.lean (the selected proof) and otherwise its reference proof, never nothing. |
+| `write_outputs` | 11 | step 7: the submission (one proof per problem) and the summary, written even when problems failed or the run was interrupted. A problem submits its runner's proof.lean (the selected proof) and otherwise its reference proof, never nothing; without a trailing newline, as the reference layout. |
 | `main` | 61 | the command line and steps 1-7 in order. |
 
-## settings.py (49 lines)
+## settings.py (58 lines)
 
 the fixed numbers of the final design, in one place. These are decisions, not options: change them here.
 

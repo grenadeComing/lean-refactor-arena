@@ -5,6 +5,7 @@
 
 import json
 import math
+import os
 from pathlib import Path
 import re
 import time
@@ -243,9 +244,26 @@ def checked_in_reply(later_calls, path):
     return False
 
 
+# this is for: how many candidates the selection compiles at once after the top one failed a version: at most
+# settings.VERSION_CHECK_PARALLEL, fewer when free memory or idle cores are short, at least 1 (one at a time).
+def version_batch_size():
+    try:
+        with open("/proc/meminfo") as meminfo:
+            free_gb = next(int(line.split()[1]) for line in meminfo if line.startswith("MemAvailable:")) / 2**20
+        idle_cores = (os.cpu_count() or 1) - os.getloadavg()[0]
+    except (OSError, StopIteration, ValueError):
+        return 1
+    by_memory = (free_gb - settings.VERSION_CHECK_RESERVE_GB) // settings.VERSION_CHECK_GB_PER_COMPILE
+    by_cores = idle_cores // settings.VERSION_CHECK_PARALLEL
+    return int(max(1, min(settings.VERSION_CHECK_PARALLEL, by_memory, by_cores)))
+
+
 # this is for: checking candidates by their best possible Combined score; stop once none can beat
-# a fully measured proof. Missing measurements never justify pruning a candidate.
-def verify_top_versions(candidates, scorer, log, max_checked=20, deadline=None):
+# a fully measured proof, or at the deadline. No fixed number of candidates: when the top ones all fail an older
+# version (often variants of one proof), a proof that passes every version can be far down the ranking. Missing
+# measurements never justify pruning a candidate. After the top candidate fails a version, the next ones are
+# compiled in batches (version_batch_size); the order, the stop rule and the selection stay the same.
+def verify_top_versions(candidates, scorer, log, max_checked=None, deadline=None):
     if not hasattr(scorer, "verify_versions"):
         return
 
@@ -266,24 +284,34 @@ def verify_top_versions(candidates, scorer, log, max_checked=20, deadline=None):
     complete = [e["metrics"]["combined_pct"] for e in candidates.entries
                 if e["valid"] and (e.get("metrics") or {}).get("combined_pct") is not None]
     best = max(complete, default=-math.inf)
-    checked = 0
-    for entry in order:
-        if deadline is not None and time.monotonic() >= deadline:
+    checked, parallel, prefetched, batches = 0, False, set(), []
+    for position, entry in enumerate(order):
+        candidate_id = entry["candidate_id"]
+        # A candidate whose batch is already compiled is still recorded after the deadline (no new compile needed).
+        if deadline is not None and time.monotonic() >= deadline and candidate_id not in prefetched:
             reason = "deadline"
             break
         if upper_bound(entry) <= best:
             reason = "score_bound"
             break
-        candidate_id = entry["candidate_id"]
         if candidate_id != "candidate0":
-            if checked >= max_checked:
+            if max_checked is not None and checked >= max_checked:
                 reason = "candidate_limit"
                 break
             checked += 1
+        if parallel and candidate_id not in prefetched:
+            # Once the top candidate fails a version, the next candidates that could still win are compiled together;
+            # the loop below still records and compares them one by one in this order.
+            batch = [e["candidate_id"] for e in order[position:position + version_batch_size()] if upper_bound(e) > best]
+            scorer.prefetch_versions(batch)
+            prefetched.update(batch)
+            batches.append(len(batch))
         results.update(scorer.verify_versions([candidate_id]))
         combined = results[candidate_id].get("combined_pct")
         if combined is not None and math.isfinite(combined):
             best = max(best, combined)
+        if not parallel and hasattr(scorer, "prefetch_versions") and results[candidate_id].get("zero_shot_pct") != 100:
+            parallel = True
     known = {e["candidate_id"]: e.get("metrics") or {} for e in candidates.entries if e["valid"]}
     known.update(results)
     found = any(result.get("zero_shot_pct") == 100 for result in known.values())
@@ -292,7 +320,7 @@ def verify_top_versions(candidates, scorer, log, max_checked=20, deadline=None):
     keys = ("zero_shot_pct", "combined_pct", "versions_passed", "versions_checked", "versions_total", "error")
     log("runner_tool", tool_name="verify_versions",
         args={"candidates": list(results), "found_all_versions": found,
-              "found_nonreference_all_versions": found_nonreference, "stop_reason": reason},
+              "found_nonreference_all_versions": found_nonreference, "stop_reason": reason, "batch_sizes": batches},
         result={cid: {k: r.get(k) for k in keys if k in r} for cid, r in results.items()},
         elapsed_seconds=time.monotonic() - started)
     print("[versions] " + ", ".join(f"{cid} {r.get('versions_passed')}/{r.get('versions_total')}" for cid, r in results.items())

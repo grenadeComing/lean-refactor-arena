@@ -69,6 +69,11 @@ def load_case(row, root):
     return case
 
 
-# this is for: the text submitted for a problem: its statement followed by the selected proof (indented under `:=`).
+# this is for: the text submitted for a problem, in the reference layout: the statement, ` := ` and the proof's first
+# line on the same line, later lines indented under it, no trailing newline (a line break right after `:=` costs one
+# token in the official count). The reference proof itself is submitted as the benchmark's own declaration.
 def final_declaration(case, proof):
-    return case["statement"].strip() + " :=\n" + "\n".join("  " + line for line in proof.splitlines())
+    if case.get("src") and proof.strip() == case["reference_proof"].strip():
+        return case["src"].strip()
+    first, *rest = proof.strip().splitlines()
+    return case["statement"].strip() + " := " + first + "".join("\n  " + line for line in rest)
